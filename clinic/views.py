@@ -20,7 +20,7 @@ from .serializers import (
     DoctorCreateSerializer
 )
 from .services import get_dashboard_stats, get_free_slots
-
+from django.db import IntegrityError, transaction
 
 class DoctorViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = DoctorSerializer
@@ -80,8 +80,22 @@ class AppointmentListCreateView(generics.ListCreateAPIView):
         return AppointmentSerializer
 
     def perform_create(self, serializer):
-        serializer.save(patient=self.request.user)
-
+        try:
+            with transaction.atomic():
+                serializer.save(patient=self.request.user)
+        except IntegrityError as exc:
+            data = serializer.validated_data
+            taken = Appointment.objects.filter(
+                doctor=data["doctor"],
+                date=data["date"],
+                time=data["time"],
+                status=Appointment.Status.BOOKED,
+            ).exists()
+            if not taken:
+                raise exc
+            raise ValidationError(
+                {"time": "This slot has just been booked. Please choose another."}
+            )
 
 class AppointmentCancelView(APIView):
     permission_classes = [IsPatient]
